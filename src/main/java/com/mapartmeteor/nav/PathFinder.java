@@ -8,6 +8,7 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.world.World;
@@ -40,17 +41,71 @@ public final class PathFinder {
         }
     }
 
+    /** Where a path should end. Records, so that two equal goals compare equal. */
+    public interface Goal {
+        BlockPos target();
+
+        boolean isReached(BlockPos feet);
+
+        double heuristic(BlockPos feet);
+    }
+
+    /** Anywhere the block is in reach from, without standing in its way. */
+    public record Reach(BlockPos target, double reach) implements Goal {
+        @Override
+        public boolean isReached(BlockPos feet) {
+            return inReach(feet, target, reach);
+        }
+
+        @Override
+        public double heuristic(BlockPos feet) {
+            return Math.max(0, flatDistance(feet, target) - reach - 1);
+        }
+    }
+
+    /** On the block itself, or right next to it: close enough to pick up an item lying there. */
+    public record Stand(BlockPos target) implements Goal {
+        @Override
+        public boolean isReached(BlockPos feet) {
+            return Math.abs(feet.getX() - target.getX()) + Math.abs(feet.getZ() - target.getZ()) <= 1 && Math.abs(feet.getY() - target.getY()) <= 1;
+        }
+
+        @Override
+        public double heuristic(BlockPos feet) {
+            return Math.max(0, flatDistance(feet, target) - 1);
+        }
+    }
+
+    /** Rates a spot for {@link #explore}; lower is better and infinity means there is nothing to do there. */
+    public interface Rating {
+        double rate(BlockPos feet, double cost);
+    }
+
     private record Open(Node node, double cost, double score) {
     }
 
-    /** Path from the player to a spot from which {@code target} is in reach (both ends included), or null. */
-    public static List<BlockPos> find(World world, BlockPos start, BlockPos target, double reach) {
+    /** Path from {@code start} to the closest spot that satisfies the goal (both ends included), or null. */
+    public static List<BlockPos> find(World world, BlockPos start, Goal goal) {
+        return search(world, start, goal, null, 0);
+    }
+
+    /**
+     * Walks outwards in every direction and returns the path to the spot with the best rating, or null. The rating
+     * must not be lower than {@code cost - maxBonus}, that is what tells when to stop looking.
+     */
+    public static List<BlockPos> explore(World world, BlockPos start, Rating rating, double maxBonus) {
+        return search(world, start, null, rating, maxBonus);
+    }
+
+    private static List<BlockPos> search(World world, BlockPos start, Goal goal, Rating rating, double maxBonus) {
+        Node best = null;
+        double bestRating = Double.POSITIVE_INFINITY;
         Long2ObjectOpenHashMap<Node> nodes = new Long2ObjectOpenHashMap<>();
         PriorityQueue<Open> open = new PriorityQueue<>((a, b) -> Double.compare(a.score, b.score));
 
         Node first = new Node(start);
         nodes.put(start.asLong(), first);
-        open.add(new Open(first, 0, heuristic(start, target, reach)));
+        open.add(new Open(first, 0, goal == null ? 0 : goal.heuristic(start)));
 
         List<BlockPos> next = new ArrayList<>(12);
         for (int expansions = 0; !open.isEmpty() && expansions < MAX_EXPANSIONS; ) {
@@ -60,7 +115,16 @@ public final class PathFinder {
             node.closed = true;
             expansions++;
 
-            if (inReach(node.pos, target, reach)) return trace(node);
+            if (goal != null) {
+                if (goal.isReached(node.pos)) return trace(node);
+            } else {
+                if (node.cost - maxBonus >= bestRating) break;
+                double value = rating.rate(node.pos, node.cost);
+                if (value < bestRating) {
+                    best = node;
+                    bestRating = value;
+                }
+            }
 
             next.clear();
             neighbours(world, node.pos, next);
@@ -72,10 +136,10 @@ public final class PathFinder {
 
                 other.parent = node;
                 other.cost = cost;
-                open.add(new Open(other, cost, cost + heuristic(pos, target, reach)));
+                open.add(new Open(other, cost, cost + (goal == null ? 0 : goal.heuristic(pos) * 1.001)));
             }
         }
-        return null;
+        return best == null ? null : trace(best);
     }
 
     private static List<BlockPos> trace(Node node) {
@@ -85,9 +149,33 @@ public final class PathFinder {
         return path;
     }
 
-    private static double heuristic(BlockPos pos, BlockPos target, double reach) {
-        double dx = pos.getX() - target.getX(), dz = pos.getZ() - target.getZ();
-        return Math.max(0, Math.sqrt(dx * dx + dz * dz) - reach - 1) * 1.001;
+    private static double flatDistance(BlockPos a, BlockPos b) {
+        double dx = a.getX() - b.getX(), dz = a.getZ() - b.getZ();
+        return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /** Whether the player can walk in a straight line between two points at the same height. */
+    static boolean isLineClear(World world, double fromX, double fromZ, double toX, double toZ, int y) {
+        double dx = toX - fromX, dz = toZ - fromZ;
+        int samples = (int) Math.ceil(Math.sqrt(dx * dx + dz * dz) / 0.3);
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+        for (int i = 1; i <= samples; i++) {
+            double x = fromX + dx * i / samples, z = fromZ + dz * i / samples;
+            for (int corner = 0; corner < 4; corner++) {
+                pos.set(MathHelper.floor(x + ((corner & 1) == 0 ? -0.29 : 0.29)), y, MathHelper.floor(z + ((corner & 2) == 0 ? -0.29 : 0.29)));
+                if (!canStand(world, pos)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether there is room to jump along the first blocks of a line. */
+    static boolean hasHeadroom(World world, double x, double z, double dirX, double dirZ, int y, double length) {
+        for (double d = 0; d <= length; d += 0.5) {
+            BlockPos head = BlockPos.ofFloored(x + dirX * d, y + 2, z + dirZ * d);
+            if (!isPassable(world, head) || !isPassable(world, head.up())) return false;
+        }
+        return true;
     }
 
     private static double stepCost(BlockPos from, BlockPos to) {

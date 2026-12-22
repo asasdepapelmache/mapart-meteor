@@ -20,36 +20,42 @@ public final class Navigator {
     private final Walker walker = new Walker();
     private final BaritoneMover baritone;
 
-    private BlockPos target;
-    private boolean hasPath, sprint, baritoneMoving;
+    private PathFinder.Goal goal;
+    private boolean hasPath, sprint, sprintJump, baritoneMoving;
     private int stillTicks, idleTicks, retries;
     private Vec3d lastPos = Vec3d.ZERO;
 
-    public Navigator(boolean useBaritone, boolean sprint) {
-        this.sprint = sprint;
+    public Navigator(boolean useBaritone, boolean sprint, boolean sprintJump) {
+        setSprint(sprint, sprintJump);
         this.baritone = useBaritone ? new BaritoneMover() : null;
         if (baritone != null) baritone.begin();
     }
 
-    public void setSprint(boolean sprint) {
+    public void setSprint(boolean sprint, boolean sprintJump) {
         this.sprint = sprint;
+        this.sprintJump = sprint && sprintJump;
     }
 
-    public Status tick(BlockPos newTarget, double reach) {
-        if (!newTarget.equals(target)) {
-            target = newTarget;
+    public Status tick(PathFinder.Goal newGoal) {
+        return tick(newGoal, null);
+    }
+
+    /** @param knownPath path to the goal, when the caller already has one */
+    public Status tick(PathFinder.Goal newGoal, List<BlockPos> knownPath) {
+        if (!newGoal.equals(goal)) {
+            goal = newGoal;
             hasPath = false;
             stillTicks = retries = 0;
         }
 
         // Never replan in mid-air: the walker finishes its jump or drop first.
         if (!mc.player.isOnGround() && walker.isActive()) {
-            walker.tick(sprint);
+            walker.tick(sprint, sprintJump);
             return Status.Moving;
         }
 
         BlockPos feet = PathFinder.feetOf(mc.world, mc.player);
-        if (feet != null && mc.player.isOnGround() && PathFinder.inReach(feet, target, reach)) {
+        if (feet != null && mc.player.isOnGround() && goal.isReached(feet)) {
             stop();
             return Status.Arrived;
         }
@@ -79,13 +85,15 @@ public final class Navigator {
         if (!hasPath) {
             if (!mc.player.isOnGround()) return Status.Moving;
 
-            List<BlockPos> path = feet == null ? null : PathFinder.find(mc.world, feet, target, reach);
+            List<BlockPos> path = feet == null ? null
+                : knownPath != null && retries == 0 && knownPath.getFirst().equals(feet) ? knownPath
+                : PathFinder.find(mc.world, feet, goal);
             // The last retry goes without Baritone, which refuses some paths that are fine.
-            boolean useBaritone = baritone != null && (path != null ? retries < MAX_RETRIES : feet == null || !feet.isWithinDistance(target, NEAR));
+            boolean useBaritone = baritone != null && (path != null ? retries < MAX_RETRIES : feet == null || !feet.isWithinDistance(goal.target(), NEAR));
             if (useBaritone) {
                 walker.stop();
                 if (path != null) baritone.goTo(path.getLast());
-                else baritone.goNear(target, reach);
+                else baritone.goNear(goal);
             } else if (path != null) {
                 if (baritone != null) baritone.stop();
                 walker.follow(path, false, retries > 0);
@@ -98,7 +106,7 @@ public final class Navigator {
             idleTicks = 0;
         }
 
-        walker.tick(sprint);
+        walker.tick(sprint, sprintJump);
         return Status.Moving;
     }
 
@@ -107,7 +115,7 @@ public final class Navigator {
         BlockPos feet = PathFinder.feetOf(mc.world, mc.player);
         if (feet != null) {
             walker.follow(List.of(feet), true, true);
-            walker.tick(false);
+            walker.tick(false, false);
         }
     }
 

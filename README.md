@@ -6,7 +6,7 @@ Addon de Meteor (Minecraft 1.21.11) que constrói mapart sozinho a partir de uma
 
 Coloque na pasta `mods`:
 
-- `mapart-meteor-0.1.0.jar`
+- `mapart-meteor-0.2.0.jar`
 - Meteor Client 1.21.11
 - Litematica e MaLiLib
 - `baritone-meteor-1.21.11.jar` (opcional)
@@ -16,9 +16,20 @@ Desative o módulo `printer` do meteor-litematica-printer enquanto usa este, sen
 ## Usar
 
 1. Carregue o mapart no Litematica e selecione o placement.
-2. Marque os baús com os materiais: olhe para cada um e use `.mapart chest add`.
+2. Abra `.mapart gui` (ou o botão nas opções do módulo) e marque de onde vem cada cor.
 3. Fique em um lugar sólido encostado no mapart.
 4. Ative o módulo `mapart-builder` (categoria Mapart) ou use `.mapart start`.
+
+### Baús e dupers por cor
+
+A tela lista todas as cores do mapa. Clique em **Marcar** e, no mundo, clique com o direito:
+
+- num **baú, barril ou shulker**: ele abre e pega só aquela cor;
+- no **chão**: ele fica ali recolhendo os itens que o duper joga.
+
+**Marcar as cores que faltam, em sequência** pede uma cor depois da outra. **Baú com vários blocos** serve para baús misturados.
+
+Quando um duper está sem itens, o bot espera um pouco (`duper-wait`), segue com as outras cores e volta depois (`duper-recheck`).
 
 Dá para parar e continuar quando quiser: o progresso é lido do próprio mundo.
 
@@ -26,15 +37,18 @@ Dá para parar e continuar quando quiser: o progresso é lido do próprio mundo.
 | --- | --- |
 | `.mapart` | mostra o progresso |
 | `.mapart start` / `stop` | liga / desliga |
+| `.mapart gui` | abre a tela de baús e dupers |
 | `.mapart materials` | lista o que ainda falta juntar |
-| `.mapart chest add` / `remove` | marca / desmarca o baú que você está olhando |
-| `.mapart chest list` / `clear` | lista / apaga os baús |
+| `.mapart chest add` / `remove` | marca como baú misturado / desmarca o baú que você está olhando |
+| `.mapart chest list` / `clear` | lista / apaga tudo que foi marcado |
 
 ## Opções principais
 
 - **printing-range, printing-delay, blocks/tick, swing, rotate, return-slot, air-place, place-through-wall, advanced**: iguais às do printer.
 - **movement**: `Baritone` usa o Baritone (e cai no `Walk` se ele não estiver instalado), `Walk` anda sozinho sem Baritone, `None` só coloca os blocos enquanto você anda.
-- **build-order**: `Lines` faz faixas em zigue-zague, `Nearest` vai sempre no bloco que falta mais perto.
+- **route**: `Smart` vai pelo menor caminho sem deixar buracos para trás, `Lines` faz faixas em zigue-zague.
+- **sprint-jump**: corre pulando em trechos retos (só no modo `Walk`, gasta mais fome).
+- **pickup-items**: pega do chão os blocos que o mapa precisa.
 - **break-wrong-blocks**: quebra blocos errados no lugar do mapart (desligado por padrão).
 
 Enquanto o módulo está ligado, o Baritone fica proibido de quebrar e colocar blocos por conta própria. As configurações dele voltam ao normal quando o módulo desliga.

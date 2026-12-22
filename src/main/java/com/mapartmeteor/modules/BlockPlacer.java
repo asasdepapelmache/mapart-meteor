@@ -39,7 +39,7 @@ final class BlockPlacer {
     private final Long2LongOpenHashMap attempts = new Long2LongOpenHashMap();
     private final long[] slotUsed = new long[9];
     private long tick, lastInventoryMove;
-    private int timer;
+    private int timer, pending;
 
     BlockPlacer(MapartBuilder module, MapartPlan plan) {
         this.module = module;
@@ -49,7 +49,13 @@ final class BlockPlacer {
     }
 
     /** Runs once per tick, calling {@code onPlaced} with the index of each placed block. */
-    void tick(IntConsumer onPlaced) {
+    /** Roughly how many ticks it will take to place everything that is in range now. */
+    double ticksToFinish() {
+        return pending * (module.placeDelay.get() + 1.0) / module.blocksPerTick.get();
+    }
+
+    /** @param limit last index that may be placed, the material for later blocks isn't there */
+    void tick(int limit, IntConsumer onPlaced) {
         tick++;
         if (tick % 200 == 0) attempts.values().removeIf(t -> tick - t > 200);
 
@@ -58,8 +64,9 @@ final class BlockPlacer {
             return;
         }
 
-        List<Integer> candidates = findCandidates();
+        List<Integer> candidates = findCandidates(limit);
         sort(candidates);
+        pending = candidates.size();
 
         int placed = 0;
         for (int i : candidates) {
@@ -77,11 +84,12 @@ final class BlockPlacer {
             onPlaced.accept(i);
 
             timer = 0;
+            pending--;
             if (++placed >= module.blocksPerTick.get()) return;
         }
     }
 
-    private List<Integer> findCandidates() {
+    private List<Integer> findCandidates(int limit) {
         List<Integer> candidates = new ArrayList<>();
         Vec3d eye = mc.player.getEyePos();
         double range = module.range.get();
@@ -90,7 +98,7 @@ final class BlockPlacer {
         BlockPos max = BlockPos.ofFloored(eye.add(range));
         for (BlockPos pos : BlockPos.iterate(min, max)) {
             int i = plan.indexOf(pos.asLong());
-            if (i == -1) continue;
+            if (i == -1 || i > limit) continue;
             plan.refresh(mc.world, i);
             if (!plan.isDone(i) && inRange(eye, pos, range) && canPlace(i)) candidates.add(i);
         }

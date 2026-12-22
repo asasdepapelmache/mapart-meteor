@@ -45,8 +45,8 @@ final class BaritoneMover {
         baritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(feet));
     }
 
-    void goNear(BlockPos target, double reach) {
-        baritone().getCustomGoalProcess().setGoalAndPath(new ReachGoal(target, reach));
+    void goNear(PathFinder.Goal goal) {
+        baritone().getCustomGoalProcess().setGoalAndPath(new GoalAdapter(goal));
     }
 
     boolean isActive() {
@@ -57,14 +57,15 @@ final class BaritoneMover {
         if (isActive()) baritone().getPathingBehavior().cancelEverything();
     }
 
-    private record ReachGoal(BlockPos target, double reach) implements Goal {
+    private record GoalAdapter(PathFinder.Goal goal) implements Goal {
         @Override
         public boolean isInGoal(int x, int y, int z) {
-            return PathFinder.inReach(new BlockPos(x, y, z), target, reach);
+            return goal.isReached(new BlockPos(x, y, z));
         }
 
         @Override
         public double heuristic(int x, int y, int z) {
+            BlockPos target = goal.target();
             return isInGoal(x, y, z) ? 0 : GoalBlock.calculate(x - target.getX(), y - target.getY(), z - target.getZ());
         }
     }

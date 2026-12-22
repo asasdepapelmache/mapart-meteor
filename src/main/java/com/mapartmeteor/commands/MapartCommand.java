@@ -1,9 +1,13 @@
 package com.mapartmeteor.commands;
 
+import com.mapartmeteor.gui.StationsScreen;
 import com.mapartmeteor.modules.MapartBuilder;
+import com.mapartmeteor.modules.Station;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import meteordevelopment.meteorclient.commands.Command;
+import meteordevelopment.meteorclient.gui.GuiThemes;
 import meteordevelopment.meteorclient.systems.modules.Modules;
+import meteordevelopment.meteorclient.utils.Utils;
 import net.minecraft.command.CommandSource;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.Item;
@@ -11,6 +15,7 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.List;
 import java.util.Map;
 
 public class MapartCommand extends Command {
@@ -35,6 +40,11 @@ public class MapartCommand extends Command {
             return SINGLE_SUCCESS;
         }));
 
+        builder.then(literal("gui").executes(context -> {
+            Utils.screenToOpen = new StationsScreen(GuiThemes.get(), module());
+            return SINGLE_SUCCESS;
+        }));
+
         builder.then(literal("materials").executes(context -> {
             Map<Item, Integer> missing = module().missingMaterials();
             if (missing == null) error("Nenhuma schematic selecionada no Litematica.");
@@ -47,13 +57,13 @@ public class MapartCommand extends Command {
             .then(literal("add").executes(context -> editChest(true)))
             .then(literal("remove").executes(context -> editChest(false)))
             .then(literal("clear").executes(context -> {
-                module().clearChests();
-                info("Lista de baús apagada.");
+                module().clearStations();
+                info("Lista de baús e dupers apagada.");
                 return SINGLE_SUCCESS;
             }))
             .then(literal("list").executes(context -> {
-                if (module().chests().isEmpty()) info("Nenhum baú marcado nesta dimensão.");
-                for (BlockPos pos : module().chests()) info("Baú em %s.", pos.toShortString());
+                if (module().stations().isEmpty()) info("Nada marcado nesta dimensão.");
+                for (Station station : module().stations()) info("%s em %s.", station.label(), station.pos().toShortString());
                 return SINGLE_SUCCESS;
             }))
         );
@@ -67,9 +77,14 @@ public class MapartCommand extends Command {
         }
 
         BlockPos pos = hit.getBlockPos();
-        boolean changed = module().editChest(pos, add);
-        if (add) info(changed ? "Baú marcado em %s." : "O baú em %s já estava marcado.", pos.toShortString());
-        else info(changed ? "Baú desmarcado em %s." : "O bloco em %s não estava marcado.", pos.toShortString());
+        if (add) {
+            module().addStation(new Station(pos, null, false));
+            info("Baú marcado em %s.", pos.toShortString());
+        } else {
+            List<Station> found = module().stations().stream().filter(s -> s.pos().equals(pos)).toList();
+            found.forEach(module()::removeStation);
+            info(found.isEmpty() ? "O bloco em %s não estava marcado." : "Baú desmarcado em %s.", pos.toShortString());
+        }
         return SINGLE_SUCCESS;
     }
 

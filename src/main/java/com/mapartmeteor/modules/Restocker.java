@@ -86,6 +86,10 @@ final class Restocker {
         return active;
     }
 
+    void cancel() {
+        active = false;
+    }
+
     private void reset() {
         timer = openAttempts = waited = 0;
         lastCount = -1;
@@ -280,6 +284,14 @@ final class Restocker {
         station = nextStation();
         // A full inventory leaves the goal unmet with items still in the same place.
         if (station == null || station.equals(previous)) active = false;
+    }
+
+    static int countFreeSlots() {
+        int free = 0;
+        for (int slot = 0; slot < 36; slot++) {
+            if (mc.player.getInventory().getStack(slot).isEmpty()) free++;
+        }
+        return free;
     }
 
     static Map<Item, Integer> countItems() {

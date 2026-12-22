@@ -11,6 +11,7 @@ import meteordevelopment.meteorclient.gui.widgets.pressable.WConfirmedButton;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WMinus;
 import meteordevelopment.meteorclient.utils.render.color.Color;
 import net.minecraft.item.Item;
+import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,7 +79,29 @@ public class StationsScreen extends WindowScreen {
             addPlaces(add(theme.table()).expandX().widget(), general);
         }
 
-        if (!module.stations().isEmpty()) {
+        add(theme.horizontalSeparator("Carpetes que sobram")).expandX();
+        WHorizontalList bin = add(theme.horizontalList()).expandX().widget();
+        BlockPos trash = module.trash();
+        bin.add(theme.label(!module.dropUnused() ? "Ficam no inventário" : trash == null ? "Joga fora num canto que ele escolhe" : "Joga fora em " + trash.toShortString())).expandCellX();
+        WButton toggle = bin.add(theme.button(module.dropUnused() ? "Não jogar fora" : "Jogar fora")).widget();
+        toggle.tooltip = "Só os carpetes de cores que o mapa selecionado não vai mais usar.";
+        toggle.action = () -> {
+            module.setDropUnused(!module.dropUnused());
+            reload();
+        };
+        WButton markTrash = bin.add(theme.button("Marcar lixeira")).widget();
+        markTrash.tooltip = "Escolhe no mundo onde jogar.";
+        markTrash.action = () -> StationPicker.startTrash(module);
+        if (trash != null) {
+            WMinus remove = bin.add(theme.minus()).widget();
+            remove.tooltip = "Desmarcar a lixeira";
+            remove.action = () -> {
+                module.setTrash(null);
+                reload();
+            };
+        }
+
+        if (!module.stations().isEmpty() || trash != null) {
             add(theme.horizontalSeparator()).expandX();
             WConfirmedButton clear = add(theme.confirmedButton("Apagar tudo", "Apagar mesmo?")).expandX().widget();
             clear.action = () -> {

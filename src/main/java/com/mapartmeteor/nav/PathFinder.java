@@ -76,6 +76,20 @@ public final class PathFinder {
         }
     }
 
+    /** At the distance from which an item thrown straight ahead lands on the target. */
+    public record Throw(BlockPos target) implements Goal {
+        @Override
+        public boolean isReached(BlockPos feet) {
+            double distance = flatDistance(feet, target);
+            return distance >= 2.5 && distance <= 3.7 && Math.abs(feet.getY() - target.getY()) <= 2;
+        }
+
+        @Override
+        public double heuristic(BlockPos feet) {
+            return Math.max(0, flatDistance(feet, target) - 4);
+        }
+    }
+
     /** Rates a spot for {@link #explore}; lower is better and infinity means there is nothing to do there. */
     public interface Rating {
         double rate(BlockPos feet, double cost);

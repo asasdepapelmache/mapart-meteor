@@ -21,11 +21,13 @@ import meteordevelopment.meteorclient.renderer.ShapeMode;
 import meteordevelopment.meteorclient.renderer.text.TextRenderer;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.utils.misc.Keybind;
 import meteordevelopment.meteorclient.utils.render.NametagUtils;
 import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
@@ -58,11 +60,20 @@ public class MapartBuilder extends Module {
     /** Head for the next block when the ones in range will be placed within this many ticks. */
     private static final int LEAD_TICKS = 5;
     private static final double PICKUP_RADIUS = 6;
+    private static final int MAX_AIR_TICKS = 40;
+    private static final Color TRASH_COLOR = new Color(255, 80, 80);
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgMovement = settings.createGroup("Movement");
     private final SettingGroup sgRestock = settings.createGroup("Restock");
     private final SettingGroup sgRender = settings.createGroup("Rendering");
+
+    private final Setting<Keybind> pauseKey = sgGeneral.add(new KeybindSetting.Builder()
+        .name("pause-key")
+        .description("Tecla que pausa e continua a construção, sem desligar o módulo.")
+        .action(this::onPauseKey)
+        .build()
+    );
 
     // General (same options as the litematica printer)
 
@@ -246,6 +257,16 @@ public class MapartBuilder extends Module {
         .build()
     );
 
+    private final Setting<Integer> restockFreeSlots = sgRestock.add(new IntSetting.Builder()
+        .name("restock-free-slots")
+        .description("Só vai buscar mais quando tiver este tanto de espaço livre. Até lá usa as cores que já tem, pulando as que faltam.")
+        .defaultValue(18)
+        .range(1, 36)
+        .sliderRange(1, 36)
+        .visible(restock::get)
+        .build()
+    );
+
     final Setting<Integer> restockDelay = sgRestock.add(new IntSetting.Builder()
         .name("restock-delay")
         .description("Ticks entre cada pack retirado do baú.")
@@ -277,6 +298,13 @@ public class MapartBuilder extends Module {
         .name("pickup-items")
         .description("Pega do chão os blocos que o mapa precisa, quando estiverem por perto.")
         .defaultValue(true)
+        .build()
+    );
+
+    final Setting<Boolean> dropUnused = sgRestock.add(new BoolSetting.Builder()
+        .name("drop-unused-carpets")
+        .description("Joga fora os carpetes do inventário que o mapa não vai mais usar, na lixeira marcada ou num canto longe do caminho.")
+        .defaultValue(false)
         .build()
     );
 
@@ -324,10 +352,14 @@ public class MapartBuilder extends Module {
 
     private final Set<Station> stations = new LinkedHashSet<>();
     private String stationDimension = "";
+    private BlockPos trash;
 
     private MapartPlan plan;
     private BlockPlacer placer;
     private Restocker restocker;
+    private Disposer disposer;
+    private boolean paused;
+    private int airTicks;
     private Navigator navigator;
 
     private int target = -1;
@@ -371,6 +403,8 @@ public class MapartBuilder extends Module {
         plan = null;
         placer = null;
         restocker = null;
+        disposer = null;
+        paused = false;
         placedFade.clear();
     }
 
@@ -390,6 +424,7 @@ public class MapartBuilder extends Module {
         plan.refreshAll(mc.world);
         placer = new BlockPlacer(this, plan);
         restocker = new Restocker(this, plan);
+        disposer = new Disposer(this, plan);
         unreachable.clear();
         failures.clear();
         target = -1;
@@ -400,7 +435,40 @@ public class MapartBuilder extends Module {
         restockBlockedUntil = nextSearch = nextEarlySearch = 0;
         lastProblem = null;
         resetNavigator();
+        if (navigator != null && !paused) disposer.start(tick);
         return true;
+    }
+
+    private void onPauseKey() {
+        // The key also arrives while typing in the chat or in other screens. Our own chests are fine.
+        if (mc.currentScreen == null || restocker != null && restocker.isActive() && mc.currentScreen instanceof HandledScreen) setPaused(!paused);
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
+    public void setPaused(boolean value) {
+        if (plan == null || paused == value) return;
+        paused = value;
+
+        if (paused) {
+            if (restocker.isActive() && mc.player.currentScreenHandler != mc.player.playerScreenHandler) mc.player.closeHandledScreen();
+            info("Pausado.");
+        } else {
+            // The user may have moved, or changed the inventory or the map.
+            restocker.cancel();
+            plan.refreshAll(mc.world);
+            unreachable.clear();
+            failures.clear();
+            target = -1;
+            limit = -1;
+            pickup = null;
+            lastProgress = tick;
+            restockBlockedUntil = nextSearch = nextEarlySearch = 0;
+            lastProblem = null;
+            info("Continuando.");
+        }
     }
 
     private void reload() {
@@ -432,12 +500,18 @@ public class MapartBuilder extends Module {
         placedFade.values().removeIf(end -> end <= tick);
         plan.sweep(mc.world);
 
-        if (StationPicker.isActive()) {
-            if (navigator != null) navigator.stop();
+        boolean jumping = navigator != null && navigator.finishJump();
+        if (paused) {
+            if (navigator != null && !jumping) navigator.stop();
             return;
         }
 
-        if (restocker.isActive() && navigator != null) {
+        if (StationPicker.isActive()) {
+            if (navigator != null && !jumping) navigator.stop();
+            return;
+        }
+
+        if (!jumping && restocker.isActive() && navigator != null) {
             restocker.tick(navigator);
             if (!restocker.isActive()) {
                 target = -1;
@@ -447,25 +521,35 @@ public class MapartBuilder extends Module {
         }
         restocker.idle();
 
+        if (!jumping && disposer.isActive() && navigator != null) {
+            disposer.tick(navigator);
+            lastProgress = tick;
+            return;
+        }
+
         // Let the player eat or use a container.
         if (mc.player.isUsingItem() || mc.player.currentScreenHandler != mc.player.playerScreenHandler) {
-            if (navigator != null) navigator.stop();
+            if (navigator != null && !jumping) navigator.stop();
             lastProgress = tick;
             return;
         }
 
         if (breakWrong.get() && breakWrongBlock()) {
-            if (navigator != null) navigator.stop();
+            if (navigator != null && !jumping) navigator.stop();
             lastProgress = tick;
             return;
         }
 
+        if (jumping && (restocker.isActive() || disposer.isActive())) return;
         placer.tick(navigator == null ? Integer.MAX_VALUE : limit, i -> {
             lastProgress = tick;
             placedSinceRetry = true;
             if (renderBlocks.get()) placedFade.put(plan.pos(i), (int) tick + fadeTime.get());
         });
 
+        // In the air there is no telling what can be reached. Not when flying though, that never ends.
+        airTicks = mc.player.isOnGround() ? 0 : airTicks + 1;
+        if (jumping) return;
         updateTarget();
         if (plan == null || navigator == null || restocker.isActive()) return;
         if (!pickUpItems()) moveToTarget();
@@ -489,7 +573,7 @@ public class MapartBuilder extends Module {
         if (navigator == null || tick < nextSearch) return;
         // Already walking and in the air: keep going, there is nothing to decide until landing.
         BlockPos feet = mc.player.isOnGround() ? PathFinder.feetOf(mc.world, mc.player) : null;
-        if (feet == null && target != -1 && !plan.isDone(target)) return;
+        if (feet == null && airTicks > 0 && airTicks < MAX_AIR_TICKS) return;
 
         target = -1;
         targetPath = null;
@@ -582,7 +666,9 @@ public class MapartBuilder extends Module {
         }
 
         navigator.stop();
-        if (newLimit < plan.size() && startRestock()) return;
+        boolean canFetch = restock.get() && tick >= restockBlockedUntil && !mc.player.isInCreativeMode()
+            && (newLimit < plan.size() || lacking.keySet().stream().anyMatch(restocker::canSupply));
+        if (canFetch && startRestock()) return;
 
         if (!lacking.isEmpty()) problem("Faltam materiais: " + describe(lacking) + ". Continuo assim que tiver mais.");
         else if (waiting > 0) problem("Não consigo chegar em " + waiting + " blocos. Vou continuar tentando.");
@@ -591,30 +677,46 @@ public class MapartBuilder extends Module {
     }
 
     /**
-     * How far in the build order the inventory lasts, ignoring colors that can't be fetched. Blocks placed out of
-     * order past this point would take the material of earlier ones and cause an extra trip.
+     * How far in the build order to go before the next trip. Blocks placed out of order past this point would take
+     * the material of earlier ones. When a color runs out while the inventory is still full of others, those are
+     * used first, leaving holes for the next trip: there would be no room to bring much back anyway.
      */
     private int findLimit() {
         if (mc.player.isInCreativeMode() || !restock.get() || tick < restockBlockedUntil) return plan.size();
 
         Map<Item, Integer> have = Restocker.countItems();
         Map<Item, Boolean> supply = new HashMap<>();
+        int free = Restocker.countFreeSlots();
+        int useful = 0;
+        for (var entry : plan.missingItems().entrySet()) useful += Math.min(entry.getValue(), have.getOrDefault(entry.getKey(), 0));
+
         for (int i = plan.nextMissing(0); i != -1; i = plan.nextMissing(i + 1)) {
             Item item = plan.item(i);
-            int left = have.merge(item, -1, Integer::sum);
-            if (left < 0 && supply.computeIfAbsent(item, restocker::canSupply)) return i - 1;
+            int left = have.getOrDefault(item, 0);
+            if (left > 0) {
+                have.put(item, left - 1);
+                useful--;
+                if ((left - 1) % item.getMaxCount() == 0) free++;
+            } else if ((useful == 0 || free >= restockFreeSlots.get()) && supply.computeIfAbsent(item, restocker::canSupply)) {
+                return i - 1;
+            }
         }
         return plan.size();
     }
 
     private boolean startRestock() {
+        // Make room first, the trip continues afterwards.
+        if (disposer.start(tick)) {
+            target = -1;
+            return true;
+        }
         if (restocker.start()) {
             info("Buscando materiais.");
             target = -1;
             return true;
         }
         restockBlockedUntil = tick + UNREACHABLE_TICKS;
-        problem("Sem espaço no inventário para buscar materiais.");
+        problem(Restocker.countFreeSlots() == 0 ? "Sem espaço no inventário para buscar materiais." : "Os baús e dupers não têm o que falta agora.");
         return false;
     }
 
@@ -735,6 +837,7 @@ public class MapartBuilder extends Module {
     public void addStation(Station station) {
         if (!dimension().equals(stationDimension)) {
             stations.clear();
+            trash = null;
             stationDimension = dimension();
         }
         stations.add(station);
@@ -747,6 +850,29 @@ public class MapartBuilder extends Module {
 
     public void clearStations() {
         stations.clear();
+        trash = null;
+    }
+
+    /** Where to throw unused carpets, or null to let the bot choose. */
+    public BlockPos trash() {
+        return mc.world != null && dimension().equals(stationDimension) ? trash : null;
+    }
+
+    public void setTrash(BlockPos pos) {
+        if (pos != null && !dimension().equals(stationDimension)) {
+            stations.clear();
+            stationDimension = dimension();
+        }
+        trash = pos;
+        if (pos != null) dropUnused.set(true);
+    }
+
+    public boolean dropUnused() {
+        return dropUnused.get();
+    }
+
+    public void setDropUnused(boolean value) {
+        dropUnused.set(value);
     }
 
     private String dimension() {
@@ -820,14 +946,14 @@ public class MapartBuilder extends Module {
 
     public String status() {
         if (plan == null) return "parado";
-        String state = restocker.isActive() ? "buscando em " + restocker.station().label() : target == -1 ? "esperando" : "construindo";
+        String state = paused ? "pausado" : disposer.isActive() ? "jogando fora o que sobra" : restocker.isActive() ? "buscando em " + restocker.station().label() : target == -1 ? "esperando" : "construindo";
         return "%s, %d/%d blocos (%s)".formatted(state, plan.doneCount(), plan.size(), getInfoString());
     }
 
     @Override
     public String getInfoString() {
         if (plan == null) return null;
-        return "%.1f%%".formatted(100.0 * plan.doneCount() / plan.size());
+        return (paused ? "pausado " : "") + "%.1f%%".formatted(100.0 * plan.doneCount() / plan.size());
     }
 
     // Rendering
@@ -852,6 +978,7 @@ public class MapartBuilder extends Module {
             Color line = new Color(station.color()).a(255);
             event.renderer.box(station.pos(), new Color(line).a(40), line, ShapeMode.Both, 0);
         }
+        if (trash() != null) event.renderer.box(trash, TRASH_COLOR, TRASH_COLOR, ShapeMode.Lines, 0);
     }
 
     @EventHandler
@@ -860,17 +987,20 @@ public class MapartBuilder extends Module {
     }
 
     public void renderStationNames() {
+        for (Station station : stations()) renderName(station.pos(), station.label());
+        if (trash() != null) renderName(trash, "Lixeira");
+    }
+
+    private static void renderName(BlockPos block, String name) {
+        Vec3d top = Vec3d.ofCenter(block).add(0, 0.8, 0);
+        Vector3d pos = new Vector3d(top.x, top.y, top.z);
+        if (!NametagUtils.to2D(pos, 1)) return;
         TextRenderer text = TextRenderer.get();
-        for (Station station : stations()) {
-            Vec3d top = Vec3d.ofCenter(station.pos()).add(0, 0.8, 0);
-            Vector3d pos = new Vector3d(top.x, top.y, top.z);
-            if (!NametagUtils.to2D(pos, 1)) continue;
-            NametagUtils.begin(pos);
-            text.begin(1, false, true);
-            text.render(station.label(), -text.getWidth(station.label(), true) / 2, -text.getHeight(true), Color.WHITE, true);
-            text.end();
-            NametagUtils.end();
-        }
+        NametagUtils.begin(pos);
+        text.begin(1, false, true);
+        text.render(name, -text.getWidth(name, true) / 2, -text.getHeight(true), Color.WHITE, true);
+        text.end();
+        NametagUtils.end();
     }
 
     // Saving
@@ -889,6 +1019,7 @@ public class MapartBuilder extends Module {
         }
         tag.put("stations", list);
         tag.putString("station-dimension", stationDimension);
+        if (trash != null) tag.putLong("trash", trash.asLong());
         return tag;
     }
 
@@ -901,6 +1032,7 @@ public class MapartBuilder extends Module {
             if (item == Items.AIR) continue;
             stations.add(new Station(BlockPos.fromLong(entry.getLong("pos", 0)), item, entry.getBoolean("ground", false)));
         }
+        trash = tag.getLong("trash").map(BlockPos::fromLong).orElse(null);
         // Saved by version 0.1.0
         tag.getLongArray("chests").ifPresent(array -> {
             for (long pos : array) stations.add(new Station(BlockPos.fromLong(pos), null, false));

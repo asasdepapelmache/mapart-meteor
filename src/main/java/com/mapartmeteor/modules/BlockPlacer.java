@@ -48,13 +48,16 @@ final class BlockPlacer {
         lastInventoryMove = Long.MIN_VALUE / 2;
     }
 
-    /** Runs once per tick, calling {@code onPlaced} with the index of each placed block. */
     /** Roughly how many ticks it will take to place everything that is in range now. */
     double ticksToFinish() {
         return pending * (module.placeDelay.get() + 1.0) / module.blocksPerTick.get();
     }
 
-    /** @param limit last index that may be placed, the material for later blocks isn't there */
+    /**
+     * Runs once per tick, calling {@code onPlaced} with the index of each placed block.
+     *
+     * @param limit last index that may be placed, the material for later blocks isn't there
+     */
     void tick(int limit, IntConsumer onPlaced) {
         tick++;
         if (tick % 200 == 0) attempts.values().removeIf(t -> tick - t > 200);

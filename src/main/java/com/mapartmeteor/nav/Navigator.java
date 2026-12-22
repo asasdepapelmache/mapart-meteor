@@ -110,6 +110,16 @@ public final class Navigator {
         return Status.Moving;
     }
 
+    /**
+     * Keeps steering a jump or drop until the player lands, letting go of the keys in mid-air is how one falls off the
+     * map. Returns whether that is happening, nothing else should move the player meanwhile.
+     */
+    public boolean finishJump() {
+        if (mc.player.isOnGround() || !walker.isActive()) return false;
+        walker.tick(sprint, sprintJump);
+        return true;
+    }
+
     /** After arriving: moves to the middle of the current block, so the hitbox stops covering its neighbours. */
     public void center() {
         BlockPos feet = PathFinder.feetOf(mc.world, mc.player);

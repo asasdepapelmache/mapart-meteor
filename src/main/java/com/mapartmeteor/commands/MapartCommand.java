@@ -40,6 +40,12 @@ public class MapartCommand extends Command {
             return SINGLE_SUCCESS;
         }));
 
+        builder.then(literal("pause").executes(context -> {
+            if (module().isActive()) module().setPaused(!module().isPaused());
+            else error("O módulo está desligado.");
+            return SINGLE_SUCCESS;
+        }));
+
         builder.then(literal("gui").executes(context -> {
             Utils.screenToOpen = new StationsScreen(GuiThemes.get(), module());
             return SINGLE_SUCCESS;

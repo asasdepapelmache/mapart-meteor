@@ -36,11 +36,14 @@ public final class StationPicker {
 
     private final MapartBuilder module;
     private final List<Item> items;
+    /** Marking where to throw things away, not where to get them. */
+    private final boolean trash;
     private int current;
 
-    private StationPicker(MapartBuilder module, List<Item> items) {
+    private StationPicker(MapartBuilder module, List<Item> items, boolean trash) {
         this.module = module;
         this.items = items;
+        this.trash = trash;
     }
 
     public static boolean isActive() {
@@ -49,9 +52,19 @@ public final class StationPicker {
 
     /** Asks for the place of each item, one after another. A null item is a chest with any block. */
     public static void start(MapartBuilder module, List<Item> items) {
+        if (!items.isEmpty()) start(new StationPicker(module, new ArrayList<>(items), false));
+    }
+
+    /** Asks where to throw unused carpets. */
+    public static void startTrash(MapartBuilder module) {
+        List<Item> items = new ArrayList<>();
+        items.add(null);
+        start(new StationPicker(module, items, true));
+    }
+
+    private static void start(StationPicker picker) {
         stop();
-        if (items.isEmpty()) return;
-        active = new StationPicker(module, new ArrayList<>(items));
+        active = picker;
         MeteorClient.EVENT_BUS.subscribe(active);
         mc.setScreen(null);
     }
@@ -81,10 +94,10 @@ public final class StationPicker {
     }
 
     private void drawInstructions() {
-        String name = item() == null ? "QUALQUER BLOCO" : item().getName().getString();
+        String name = trash ? "LIXEIRA" : item() == null ? "QUALQUER BLOCO" : item().getName().getString();
         String progress = items.size() > 1 ? " (" + (current + 1) + "/" + items.size() + ")" : "";
         Station station = lookedAt();
-        String where = station == null ? "mire num baú ou no chão" : station.ground() ? "pegar do CHÃO aqui" : "pegar deste BAÚ";
+        String where = station == null ? trash ? "mire no chão, longe do caminho" : "mire num baú ou no chão" : trash ? "jogar fora AQUI" : station.ground() ? "pegar do CHÃO aqui" : "pegar deste BAÚ";
         String[] lines = {name + progress, where, "Clique direito: marcar   Esquerdo: pular   Esc: sair"};
 
         TextRenderer text = TextRenderer.get();
@@ -117,8 +130,9 @@ public final class StationPicker {
             event.cancel();
             Station station = lookedAt();
             if (station == null) return;
-            module.addStation(station);
-            module.info("%s: %s.", station.label(), station.pos().toShortString());
+            if (trash) module.setTrash(station.pos());
+            else module.addStation(station);
+            module.info("%s: %s.", trash ? "Lixeira" : station.label(), station.pos().toShortString());
             next();
         }
     }
@@ -127,9 +141,9 @@ public final class StationPicker {
     private Station lookedAt() {
         if (!(mc.player.raycast(DISTANCE, 1, false) instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return null;
         BlockPos pos = hit.getBlockPos();
-        if (mc.world.getBlockEntity(pos) instanceof Inventory) return new Station(pos, item(), false);
+        if (!trash && mc.world.getBlockEntity(pos) instanceof Inventory) return new Station(pos, item(), false);
         // Without a color there is no way to know what to pick up.
-        if (item() == null) return null;
+        if (item() == null && !trash) return null;
         // Items lie inside the block space of carpets and the like, not above it.
         boolean flat = mc.world.getBlockState(pos).getCollisionShape(mc.world, pos).getMax(Direction.Axis.Y) < 0.5;
         return new Station(flat ? pos : pos.offset(hit.getSide()), item(), true);

@@ -79,6 +79,11 @@ public final class MapartPlan {
         return dx < 0 || dz < 0 || dx >= sizeX || dz >= sizeZ ? -1 : dx * sizeZ + dz;
     }
 
+    /** Whether a column is within the area of the map, or at most {@code margin} blocks away from it. */
+    public boolean isInside(int x, int z, int margin) {
+        return x >= minX - margin && z >= minZ - margin && x < minX + sizeX + margin && z < minZ + sizeZ + margin;
+    }
+
     public boolean hasMissing(int x, int z) {
         int c = columnOf(x, z);
         return c != -1 && columnMissing[c] > 0;

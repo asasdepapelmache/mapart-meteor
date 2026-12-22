@@ -6,7 +6,7 @@ Addon de Meteor (Minecraft 1.21.11) que constrói mapart sozinho a partir de uma
 
 Coloque na pasta `mods`:
 
-- `mapart-meteor-0.2.0.jar`
+- `mapart-meteor-0.3.0.jar`
 - Meteor Client 1.21.11
 - Litematica e MaLiLib
 - `baritone-meteor-1.21.11.jar` (opcional)
@@ -31,12 +31,17 @@ A tela lista todas as cores do mapa. Clique em **Marcar** e, no mundo, clique co
 
 Quando um duper está sem itens, o bot espera um pouco (`duper-wait`), segue com as outras cores e volta depois (`duper-recheck`).
 
+### Carpetes que sobram
+
+Com **Jogar fora** ligado (na tela, ou `drop-unused-carpets`), o bot descarta os carpetes de cores que o mapa selecionado não vai mais usar. **Marcar lixeira** escolhe o lugar; sem lixeira, ele procura um canto fora do mapa e longe dos baús. Outros itens nunca são jogados fora.
+
 Dá para parar e continuar quando quiser: o progresso é lido do próprio mundo.
 
 | Comando | O que faz |
 | --- | --- |
 | `.mapart` | mostra o progresso |
 | `.mapart start` / `stop` | liga / desliga |
+| `.mapart pause` | pausa / continua (também dá para escolher uma tecla em `pause-key`) |
 | `.mapart gui` | abre a tela de baús e dupers |
 | `.mapart materials` | lista o que ainda falta juntar |
 | `.mapart chest add` / `remove` | marca como baú misturado / desmarca o baú que você está olhando |
@@ -48,6 +53,7 @@ Dá para parar e continuar quando quiser: o progresso é lido do próprio mundo.
 - **movement**: `Baritone` usa o Baritone (e cai no `Walk` se ele não estiver instalado), `Walk` anda sozinho sem Baritone, `None` só coloca os blocos enquanto você anda.
 - **route**: `Smart` vai pelo menor caminho sem deixar buracos para trás, `Lines` faz faixas em zigue-zague.
 - **sprint-jump**: corre pulando em trechos retos (só no modo `Walk`, gasta mais fome).
+- **restock-free-slots**: quanto espaço livre precisa ter para ele ir buscar mais. Antes disso ele usa as cores que já tem.
 - **pickup-items**: pega do chão os blocos que o mapa precisa.
 - **break-wrong-blocks**: quebra blocos errados no lugar do mapart (desligado por padrão).
 

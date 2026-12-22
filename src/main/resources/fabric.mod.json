@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "mapart-meteor",
+  "version": "${version}",
+  "name": "Mapart Meteor",
+  "description": "Constroi mapart sozinho a partir de uma schematic do Litematica, com ou sem Baritone.",
+  "authors": [
+    "mapart-meteor"
+  ],
+  "license": "GPL-3.0",
+  "icon": "assets/mapart-meteor/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "meteor": [
+      "com.mapartmeteor.MapartAddon"
+    ]
+  },
+  "custom": {
+    "meteor-client:color": "95,190,255",
+    "modmenu": {
+      "parent": {
+        "id": "meteor-client"
+      }
+    }
+  },
+  "depends": {
+    "java": ">=21",
+    "minecraft": ["${mc_version}"],
+    "meteor-client": "*",
+    "litematica": "*"
+  }
+}
